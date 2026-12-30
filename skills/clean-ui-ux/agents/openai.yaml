@@ -1,0 +1,8 @@
+interface:
+  display_name: "Clean UI/UX"
+  short_description: "Audit and polish dashboard UI in 5 passes"
+  brand_color: "#2563EB"
+  default_prompt: "Use $clean-ui-ux to audit this dashboard and return a before/after table, concrete CSS rules, and a QA catch list."
+
+policy:
+  allow_implicit_invocation: true
