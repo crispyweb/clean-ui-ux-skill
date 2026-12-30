@@ -413,6 +413,25 @@ else
   bad "re-installing over our own managed copy failed"
 fi
 
+if [ "$(id -u)" -eq 0 ]; then
+  say "note running as root; unwritable-destination preflight test skipped"
+else
+  RO="$TMP_BASE/roproj"
+  mkdir -p "$RO/.agents"
+  chmod 555 "$RO/.agents"
+  if HOME="$TMP_HOME" "$ROOT/install.sh" --all --scope project --target "$RO" >/dev/null 2>&1; then
+    bad "installer succeeded despite an unwritable destination"
+  else
+    ok "preflight rejects an unwritable destination with a non-zero exit"
+  fi
+  if [ ! -e "$RO/.claude" ] && [ ! -e "$RO/.opencode" ] && [ ! -e "$RO/.omp" ]; then
+    ok "preflight fails before touching any other destination (no partial install)"
+  else
+    bad "installer partially modified destinations before failing preflight"
+  fi
+  chmod 755 "$RO/.agents"
+fi
+
 FOREIGN="$TMP_BASE/foreign"
 mkdir -p "$FOREIGN/.agents/skills/clean-ui-ux"
 printf 'keep\n' > "$FOREIGN/.agents/skills/clean-ui-ux/SKILL.md"

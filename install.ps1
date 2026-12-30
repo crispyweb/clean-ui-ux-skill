@@ -41,6 +41,8 @@ Defaults: -Scope global, -Agent = all five agents, symlink install.
 Project scope deduplicates codex and antigravity onto <target>/.agents/skills/clean-ui-ux.
 Existing paths not managed by this repo are skipped unless -Force is passed.
 -Uninstall removes only symlinks / managed copies pointing at this repo.
+Write access to every destination is checked before anything changes; if one is
+not writable, the installer exits non-zero without modifying any destination.
 '@
   exit 0
 }
@@ -137,6 +139,37 @@ function Test-ManagedCopy([string]$Path) {
   return ($origin -eq $SrcReal)
 }
 
+function Test-InstallWouldSkip([string]$Path) {
+  $existing = Get-LinkItem $Path
+  if ($null -eq $existing) { return $false }
+  if ($Force) { return $false }
+  if (Test-OurLink $Path) { return $false }
+  if (Test-ManagedCopy $Path) { return $false }
+  return $true
+}
+
+function Get-WritableAncestor([string]$Path) {
+  $p = $Path
+  while (-not (Test-Path -LiteralPath $p)) {
+    $parent = Split-Path -Parent $p
+    if ([string]::IsNullOrEmpty($parent) -or $parent -eq $p) { break }
+    $p = $parent
+  }
+  return $p
+}
+
+function Test-DirectoryWritable([string]$Dir) {
+  if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { return $false }
+  $probe = Join-Path $Dir ('.clean-ui-ux-write-probe-' + [guid]::NewGuid().ToString('N'))
+  try {
+    [System.IO.File]::WriteAllText($probe, '')
+    [System.IO.File]::Delete($probe)
+    return $true
+  } catch {
+    return $false
+  }
+}
+
 function Remove-Target([string]$Path, [string]$Reason) {
   if ($DryRun) { Say "[dry-run] would remove $Path ($Reason)"; return }
   $item = Get-LinkItem $Path
@@ -177,11 +210,16 @@ function Install-One([string]$Path, [string]$Labels) {
   if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
 
   if ($Copy) {
-    New-Item -ItemType Directory -Path $Path -Force | Out-Null
-    Get-ChildItem -LiteralPath $SrcReal -Force | ForEach-Object {
-      Copy-Item -LiteralPath $_.FullName -Destination $Path -Recurse -Force
+    try {
+      New-Item -ItemType Directory -Path $Path -Force | Out-Null
+      Get-ChildItem -LiteralPath $SrcReal -Force | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination $Path -Recurse -Force
+      }
+      Set-Content -LiteralPath (Join-Path $Path $Marker) -Value $SrcReal
+    } catch {
+      Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue
+      throw
     }
-    Set-Content -LiteralPath (Join-Path $Path $Marker) -Value $SrcReal
     if ($existed) { Say "updated copy: $Path ($Labels)" } else { Say "copied: $Path ($Labels)" }
     return
   }
@@ -207,9 +245,39 @@ function Uninstall-One([string]$Path, [string]$Labels) {
   Say "skip: $Path exists and is not managed by this repo ($Labels)"
 }
 
+$Problems = 0
 foreach ($entry in $Destinations.Values) {
-  if ($Uninstall) { Uninstall-One $entry.Path $entry.Agents }
-  else { Install-One $entry.Path $entry.Agents }
+  if ($Uninstall) {
+    if (-not (Test-OurLink $entry.Path) -and -not (Test-ManagedCopy $entry.Path)) { continue }
+  } elseif (Test-InstallWouldSkip $entry.Path) {
+    continue
+  }
+  $ancestor = Get-WritableAncestor (Split-Path -Parent $entry.Path)
+  if (-not (Test-DirectoryWritable $ancestor)) {
+    Warn "cannot write to $ancestor (needed for $($entry.Path))"
+    $Problems++
+  }
+}
+if ($Problems -gt 0) {
+  [Console]::Error.WriteLine("error: $Problems destination(s) are not writable; nothing was changed.")
+  [Console]::Error.WriteLine('hint: fix permissions on the directories above, or install with -Scope project -Target <dir>.')
+  exit 1
+}
+
+$Failed = 0
+foreach ($entry in $Destinations.Values) {
+  try {
+    if ($Uninstall) { Uninstall-One $entry.Path $entry.Agents }
+    else { Install-One $entry.Path $entry.Agents }
+  } catch {
+    $Failed++
+    Warn "target failed: $($entry.Path) ($($_.Exception.Message))"
+  }
+}
+
+if ($Failed -gt 0) {
+  [Console]::Error.WriteLine("error: $Failed target(s) failed; see warnings above.")
+  exit 1
 }
 
 if (-not $Uninstall) {
@@ -217,11 +285,11 @@ if (-not $Uninstall) {
   Say 'Invoke clean-ui-ux:'
   foreach ($name in $Requested) {
     switch ($name) {
-      'claude' { Say '  Claude Code  /clean-ui-ux            (start a new session if it does not appear)' }
-      'codex' { Say '  Codex        /skills or $clean-ui-ux  (restart Codex if it does not appear)' }
-      'opencode' { Say '  OpenCode     @clean-ui-ux            (reload or start a new session)' }
-      'antigravity' { Say '  Antigravity  auto, or /skills reload (description-triggered)' }
-      'omp' { Say '  OMP          /skill:clean-ui-ux      (restart omp if it does not appear)' }
+      'claude' { Say '  Claude Code  /clean-ui-ux                  (start a new session if it does not appear)' }
+      'codex' { Say '  Codex        /skills or $clean-ui-ux        (restart Codex if it does not appear)' }
+      'opencode' { Say '  OpenCode     auto, or @clean-ui-ux (v2)    (reload or start a new session)' }
+      'antigravity' { Say '  Antigravity  auto, /clean-ui-ux, or /skills reload' }
+      'omp' { Say '  OMP          /skill:clean-ui-ux            (restart omp if it does not appear)' }
     }
   }
   Say ''

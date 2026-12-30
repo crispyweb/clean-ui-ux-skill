@@ -8,8 +8,8 @@ One canonical skill in `skills/clean-ui-ux/` is installed by `install.sh` (or `i
 | --- | --- | --- | --- |
 | Claude Code | `.claude/skills/clean-ui-ux` | `~/.claude/skills/clean-ui-ux` | `/clean-ui-ux` |
 | Codex | `.agents/skills/clean-ui-ux` | `~/.agents/skills/clean-ui-ux` | `/skills`, or `$clean-ui-ux` |
-| OpenCode | `.opencode/skills/clean-ui-ux` | `~/.config/opencode/skills/clean-ui-ux` | `@clean-ui-ux` |
-| Antigravity | `.agents/skills/clean-ui-ux` | `~/.gemini/config/skills/clean-ui-ux` | automatic, or `/skills reload` |
+| OpenCode | `.opencode/skills/clean-ui-ux` | `~/.config/opencode/skills/clean-ui-ux` | automatic, or `@clean-ui-ux` (v2+); v1 loads it through the `skill` tool |
+| Antigravity | `.agents/skills/clean-ui-ux` | `~/.gemini/config/skills/clean-ui-ux` | automatic, `/clean-ui-ux`, or `/skills reload` |
 | OMP (Oh My Pi) | `.omp/skills/clean-ui-ux` | `~/.omp/agent/skills/clean-ui-ux` | `/skill:clean-ui-ux` |
 
 Installer details:
@@ -17,7 +17,10 @@ Installer details:
 - Default scope is `global`; default agents are all five; default mode is symlink to `skills/clean-ui-ux/` in this repo.
 - Project scope deduplicates Codex and Antigravity onto `<target>/.agents/skills/clean-ui-ux`.
 - `--copy` copies the folder and writes a `.clean-ui-ux-origin` marker so the copy can later be identified as managed.
-- Harness fallbacks: OpenCode also reads `.claude/skills/` and `.agents/skills/`; OMP also reads project `.agents/skills/`, `.claude/skills/`, and `.opencode/skills/` (OMP native `.omp/skills` and `~/.omp/agent/skills` outrank those). Antigravity's legacy `.agent/skills/` (singular) is not installed by default; use `--target`-relative manual linking only if you run an older build.
+- Harness fallbacks: OpenCode also reads `.claude/skills/` and `.agents/skills/` (project and home); OMP also reads project `.agents/skills/`, `.claude/skills/`, and `.opencode/skills/` (OMP native `.omp/skills` and `~/.omp/agent/skills` outrank those). OMP does **not** read the *home* copies of Claude, Codex, or OpenCode skills, which is why its global path is `~/.omp/agent/skills/clean-ui-ux` only. Antigravity's global scan also picks up `~/.agents/skills/` at lower priority; its legacy `.agent/skills/` (singular) is not installed by default; use `--target`-relative manual linking only if you run an older build.
+- Preflight: before writing anything, the installer checks that the nearest existing ancestor of every destination it would change is writable. If any is not, it prints the offending directories, exits non-zero, and changes nothing — no partial install.
+- OpenCode symlinks: OpenCode v2 has had regressions where skill directories behind symlinks were skipped (and Windows has a separate open report for symlinked skill directories). If `clean-ui-ux` does not appear shortly after starting OpenCode, re-run the install with `--copy`, which is the safer choice on Windows.
+- OpenCode invocation: v2 exposes skills as `@clean-ui-ux` mentions (and auto-invokes from the description); v1 only advertises skills to the model, which loads them with the `skill` tool, so just ask in plain language. After installing, give OpenCode a few seconds or start a new session — the first skill query right after server start can return an empty list.
 
 ## Frontmatter constraints
 
@@ -64,7 +67,8 @@ String values are quoted and keys unquoted. Codex reads `policy.allow_implicit_i
 ## Precedence and collisions
 
 - **Same skill via several roots.** Installing `--all` in project scope writes `.agents/skills/clean-ui-ux` once, because Codex and Antigravity share it. OpenCode and OMP can still see that copy through their fallback providers; identical copies are deduplicated (OMP collapses identical bodies, and both harnesses keep one canonical entry for a given name). Avoid installing the same scope twice through different flags into fallback dirs.
-- **Project vs global.** Precedence rules differ between harnesses (and OMP ranks providers: native `.omp` > Claude > agents/Codex > OpenCode). If you need one deterministic version, install only one scope or uninstall the other.
+- **Project vs global.** Precedence rules differ between harnesses: Claude Code ranks personal (`~/.claude/skills`) above project, while OpenCode and OMP rank project above global (OMP also ranks providers: native `.omp` > Claude > agents/Codex > OpenCode). If you need one deterministic version, install only one scope or uninstall the other. With `--all` both scopes usually point at the same repo anyway, so the winner is identical.
+- **Duplicate visibility in global `--all`.** A global `--all` install makes the skill visible through several roots in one harness (for example OpenCode finds it natively and through `~/.claude/skills` / `~/.agents/skills`; OMP-style fallbacks see project `.agents` copies too). Harnesses deduplicate by name or identical content, so the skill is listed once — but avoid installing the same scope twice into different fallback directories.
 - **Name collisions with other skills.** OMP namespaces differing same-named skills (`<namespace>/clean-ui-ux`) rather than dropping them; Codex can list both in the picker. Rename the folder and `name:` only if you fork this skill under a new name.
 - **Updates.** With symlink installs, edits in this repo take effect on the next session. With `--copy`, re-run the installer (it replaces its own managed copy) after pulling changes.
 

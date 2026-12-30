@@ -64,6 +64,9 @@ Notes:
   - Project scope deduplicates codex and antigravity onto <target>/.agents/skills/clean-ui-ux.
   - Existing paths that this installer does not manage are skipped unless --force is given.
   - --uninstall never removes paths it does not manage, even with --force.
+  - Write access to every destination is checked before anything is changed; if one
+    is not writable (for example a skills/ directory owned by root), the installer
+    exits non-zero without modifying any destination.
 EOF
 }
 
@@ -231,6 +234,69 @@ is_dangling_symlink() {
   [ -L "$1" ] && [ ! -e "$1" ]
 }
 
+# True when an install would leave this destination untouched (foreign path, no --force).
+would_skip_install() {
+  local dest="$1"
+  if [ -L "$dest" ]; then
+    if is_our_symlink "$dest" || is_dangling_symlink "$dest" || [ "$FORCE" -eq 1 ]; then
+      return 1
+    fi
+    return 0
+  fi
+  if [ -e "$dest" ]; then
+    if is_managed_copy "$dest" || [ "$FORCE" -eq 1 ]; then
+      return 1
+    fi
+    return 0
+  fi
+  return 1
+}
+
+# Nearest existing ancestor of a path (the directory the installer would write into).
+writable_ancestor() {
+  local p="$1"
+  while [ ! -e "$p" ]; do
+    if [ "$p" = "/" ] || [ "$p" = "." ] || [ -z "$p" ]; then
+      break
+    fi
+    p="$(dirname "$p")"
+  done
+  printf '%s\n' "$p"
+}
+
+# Check write access for every destination that would actually change, before
+# touching disk. Prevents a partial install when one skills/ directory is read-only.
+preflight_permissions() {
+  local problems=0 dest parent anc i=0
+
+  while [ "$i" -lt "${#DEST_PATHS[@]}" ]; do
+    dest="${DEST_PATHS[$i]}"
+    if [ "$UNINSTALL" -eq 1 ]; then
+      if ! is_our_symlink "$dest" && ! is_managed_copy "$dest"; then
+        i=$((i + 1))
+        continue
+      fi
+    elif would_skip_install "$dest"; then
+      i=$((i + 1))
+      continue
+    fi
+    parent="$(dirname "$dest")"
+    anc="$(writable_ancestor "$parent")"
+    if [ ! -d "$anc" ] || [ ! -w "$anc" ]; then
+      warn "cannot write to $anc (needed for $dest)"
+      problems=$((problems + 1))
+    fi
+    i=$((i + 1))
+  done
+
+  if [ "$problems" -gt 0 ]; then
+    printf 'error: %d destination(s) are not writable; nothing was changed.\n' "$problems" >&2
+    printf 'hint: fix ownership or permissions on the directories above, or install with --scope project --target <dir>.\n' >&2
+    exit 1
+  fi
+  return 0
+}
+
 remove_path() {
   local dest="$1" reason="$2"
   if [ "$DRY_RUN" -eq 1 ]; then
@@ -238,11 +304,18 @@ remove_path() {
     return 0
   fi
   if [ -L "$dest" ]; then
-    rm -f "$dest"
+    if ! rm -f "$dest"; then
+      warn "failed to remove symlink: $dest"
+      return 1
+    fi
   else
-    rm -rf "$dest"
+    if ! rm -rf "$dest"; then
+      warn "failed to remove: $dest"
+      return 1
+    fi
   fi
   say "removed $dest ($reason)"
+  return 0
 }
 
 install_one() {
@@ -251,11 +324,11 @@ install_one() {
   if [ -L "$dest" ]; then
     if is_our_symlink "$dest"; then
       existed=1
-      remove_path "$dest" "existing symlink to this repo"
+      remove_path "$dest" "existing symlink to this repo" || return 1
     elif is_dangling_symlink "$dest"; then
-      remove_path "$dest" "dangling symlink"
+      remove_path "$dest" "dangling symlink" || return 1
     elif [ "$FORCE" -eq 1 ]; then
-      remove_path "$dest" "foreign symlink (--force)"
+      remove_path "$dest" "foreign symlink (--force)" || return 1
     else
       warn "$dest is a symlink not managed by this repo; skipping (use --force to replace)"
       return 0
@@ -263,9 +336,9 @@ install_one() {
   elif [ -e "$dest" ]; then
     if is_managed_copy "$dest"; then
       existed=1
-      remove_path "$dest" "existing managed copy"
+      remove_path "$dest" "existing managed copy" || return 1
     elif [ "$FORCE" -eq 1 ]; then
-      remove_path "$dest" "existing path (--force)"
+      remove_path "$dest" "existing path (--force)" || return 1
     else
       warn "$dest exists and is not managed by this repo; skipping (use --force to replace)"
       return 0
@@ -281,24 +354,34 @@ install_one() {
     return 0
   fi
 
-  mkdir -p "$(dirname "$dest")"
+  if ! mkdir -p "$(dirname "$dest")"; then
+    warn "failed to create parent directory for $dest"
+    return 1
+  fi
+
   if [ "$COPY" -eq 1 ]; then
-    mkdir -p "$dest"
-    cp -R "$SRC_REAL/." "$dest/"
-    printf '%s\n' "$SRC_REAL" > "$dest/$MARKER"
+    if ! mkdir -p "$dest" || ! cp -R "$SRC_REAL/." "$dest/" || ! printf '%s\n' "$SRC_REAL" > "$dest/$MARKER"; then
+      warn "failed to copy skill to $dest; removing partial copy"
+      rm -rf "$dest" 2>/dev/null || true
+      return 1
+    fi
     if [ "$existed" -eq 1 ]; then
       say "updated copy: $dest ($labels)"
     else
       say "copied: $dest ($labels)"
     fi
   else
-    ln -s "$SRC_REAL" "$dest"
+    if ! ln -s "$SRC_REAL" "$dest"; then
+      warn "failed to create symlink: $dest"
+      return 1
+    fi
     if [ "$existed" -eq 1 ]; then
       say "updated symlink: $dest -> $SRC_REAL ($labels)"
     else
       say "symlinked: $dest -> $SRC_REAL ($labels)"
     fi
   fi
+  return 0
 }
 
 uninstall_one() {
@@ -306,19 +389,20 @@ uninstall_one() {
 
   if [ -L "$dest" ]; then
     if is_our_symlink "$dest"; then
-      remove_path "$dest" "symlink to this repo"
+      remove_path "$dest" "symlink to this repo" || return 1
     elif is_dangling_symlink "$dest"; then
       say "skip: $dest is a dangling symlink not pointing at this repo ($labels)"
     else
       say "skip: $dest is a symlink managed elsewhere ($labels)"
     fi
   elif is_managed_copy "$dest"; then
-    remove_path "$dest" "managed copy of this repo"
+    remove_path "$dest" "managed copy of this repo" || return 1
   elif [ -e "$dest" ]; then
     say "skip: $dest exists and is not managed by this repo ($labels)"
   else
     say "not installed: $dest ($labels)"
   fi
+  return 0
 }
 
 print_invocation() {
@@ -327,27 +411,44 @@ print_invocation() {
   say "Invoke clean-ui-ux:"
   for agent in "${AGENTS[@]}"; do
     case "$agent" in
-      claude)      say "  Claude Code  /clean-ui-ux            (start a new session if it does not appear)" ;;
-      codex)       say "  Codex        /skills or \$clean-ui-ux  (restart Codex if it does not appear)" ;;
-      opencode)    say "  OpenCode     @clean-ui-ux            (reload or start a new session)" ;;
-      antigravity) say "  Antigravity  auto, or /skills reload (description-triggered)" ;;
-      omp)         say "  OMP          /skill:clean-ui-ux      (restart omp if it does not appear)" ;;
+      claude)      say "  Claude Code  /clean-ui-ux                  (start a new session if it does not appear)" ;;
+      codex)       say "  Codex        /skills or \$clean-ui-ux        (restart Codex if it does not appear)" ;;
+      opencode)    say "  OpenCode     auto, or @clean-ui-ux (v2)    (reload or start a new session)" ;;
+      antigravity) say "  Antigravity  auto, /clean-ui-ux, or /skills reload" ;;
+      omp)         say "  OMP          /skill:clean-ui-ux            (restart omp if it does not appear)" ;;
     esac
   done
   say ""
   say "If any target above was skipped, resolve it and re-run."
 }
 
+preflight_permissions
+
+FAILED=0
 i=0
 while [ "$i" -lt "${#DEST_PATHS[@]}" ]; do
+  dest="${DEST_PATHS[$i]}"
+  labels="${DEST_AGENTS[$i]}"
   if [ "$UNINSTALL" -eq 1 ]; then
-    uninstall_one "${DEST_PATHS[$i]}" "${DEST_AGENTS[$i]}"
+    if ! uninstall_one "$dest" "$labels"; then
+      FAILED=$((FAILED + 1))
+    fi
   else
-    install_one "${DEST_PATHS[$i]}" "${DEST_AGENTS[$i]}"
+    if ! install_one "$dest" "$labels"; then
+      FAILED=$((FAILED + 1))
+    fi
   fi
   i=$((i + 1))
 done
 
-if [ "$UNINSTALL" -eq 0 ]; then
+if [ "$FAILED" -gt 0 ]; then
+  printf 'error: %d target(s) failed; see warnings above.\n' "$FAILED" >&2
+fi
+
+if [ "$UNINSTALL" -eq 0 ] && [ "$FAILED" -eq 0 ]; then
   print_invocation
+fi
+
+if [ "$FAILED" -gt 0 ]; then
+  exit 1
 fi
