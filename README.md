@@ -11,8 +11,26 @@
 
 Turn cluttered SaaS dashboards, admin panels, and data-heavy web UIs into clean, calm, actionable interfaces. `clean-ui-ux` is one Agent Skill that runs five ordered passes over your UI and ends every audit with a Before/After table, paste-ready CSS rules, and a QA catch list. A single folder in `skills/clean-ui-ux/` installs into Claude Code, Codex, OpenCode, Antigravity, and OMP (Oh My Pi).
 
+## Quick install
+
+```bash
+git clone https://github.com/crispyweb/clean-ui-ux-skill.git
+cd clean-ui-ux-skill
+./install.sh --dry-run   # preview the plan
+./install.sh             # all five agents, global scope, symlinks
+```
+
+Prefer the [skills CLI](https://skills.sh)?
+
+```bash
+npx skills add crispyweb/clean-ui-ux-skill --skill clean-ui-ux
+```
+
+For one agent, project scope, `--copy`, Windows PowerShell, and uninstall, see [Install](#install).
+
 ## Table of contents
 
+- [Quick install](#quick-install)
 - [What it does](#what-it-does)
 - [Install](#install)
 - [Invocation](#invocation)
@@ -33,26 +51,26 @@ You point the skill at a dashboard file, route, or screenshot. The agent walks t
 | Concrete CSS/spacing rules | Paste-ready declarations and tokens, such as `gap: 24px` and `font-variant-numeric: tabular-nums` |
 | QA catch list | Typos, duplicate metrics, contrast failures, alignment drift, and missing `tabular-nums` |
 
-```text
-dashboard, route, or screenshot
-  |
-  v
-[1] Grid, alignment, and rhythm
-  |
-  v
-[2] Hierarchy and surface discipline
-  |
-  v
-[3] Navigation and tree ergonomics
-  |
-  v
-[4] Context, tabs, and semantics
-  |
-  v
-[5] Actionable data visualization
-  |
-  v
-Before/After table + CSS rules + QA catch list
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 22, "padding": 10, "wrappingWidth": 340}}}%%
+flowchart TB
+  S("Dashboard, route, or screenshot"):::terminal
+  subgraph passes["Five ordered passes"]
+    direction LR
+    p1("1 Grid"):::pass
+    p2("2 Hierarchy"):::pass
+    p3("3 Navigation"):::pass
+    p4("4 Context"):::pass
+    p5("5 Data viz"):::pass
+    p1 --> p2 --> p3 --> p4 --> p5
+  end
+  O("Audit report<br/>Before/After table · CSS rules · QA catch list"):::out
+  S --> passes
+  passes --> O
+  classDef terminal fill:#0f172a,stroke:#0f172a,color:#fff
+  classDef pass fill:#f1f5f9,stroke:#cbd5e1,color:#0f172a
+  classDef out fill:#2563eb,stroke:#2563eb,color:#fff
+  style passes fill:#f8fafc,stroke:#e2e8f0,color:#475569
 ```
 
 The [Tessera dashboard audit](examples/tessera-dashboard-audit.md) is a complete worked example. Here is a three-row excerpt from its final table:
@@ -70,13 +88,17 @@ Clone the repo and run the installer. It defaults to all five agents, global sco
 ```bash
 git clone https://github.com/crispyweb/clean-ui-ux-skill.git
 cd clean-ui-ux-skill
-./install.sh            # all five agents, global scope, symlinks
-./install.sh --dry-run  # print the plan without touching disk
+./install.sh --dry-run   # preview the plan
+./install.sh             # all five agents, global scope, symlinks
 ```
 
 Before it writes anything, the installer checks that each destination it plans to change is writable. If a skills folder is read-only (for example, owned by `root`), the installer exits non-zero and leaves every destination untouched, so you never get a half-finished install.
 
-Add `--scope project --target ./your_app` to any command below to install into one project instead of globally. Project scope deduplicates Codex and Antigravity onto `./your_app/.agents/skills/clean-ui-ux`.
+Add `--scope project --target ./your_app` to any command below to install into one project instead of globally. `./your_app` must be an existing directory. Project scope deduplicates Codex and Antigravity onto `./your_app/.agents/skills/clean-ui-ux`. For all five agents in one project:
+
+```bash
+./install.sh --all --scope project --target ./your_app
+```
 
 | Agent | Global install |
 | --- | --- |
@@ -110,7 +132,7 @@ Add `--scope project --target ./your_app` to any command below to install into o
 ./install.ps1 -All -Copy
 ```
 
-It accepts `-Agent`, `-All`, `-Scope`, `-Target`, `-Copy`, `-Force`, `-Uninstall`, `-DryRun`, and `-Help`.
+It mirrors every flag in the options table above, using `-Agent`, `-All`, `-Scope`, `-Target`, `-Copy`, `-Force`, `-Uninstall`, `-DryRun`, and `-Help`.
 
 ### Install with the skills CLI
 
